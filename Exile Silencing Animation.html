@@ -1,0 +1,438 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cuban Project — All Three Walls v2 · Scrollable</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0a0806;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: "Inter", system-ui, sans-serif;
+    color: #f0e6d2;
+  }
+
+  /* ── Scroll viewport ──────────────────────────────────────────────── */
+  #viewport {
+    position: fixed;
+    inset: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    cursor: grab;
+    scroll-behavior: smooth;
+    /* Custom scrollbar */
+    scrollbar-color: #d4a656 #1a1512;
+    scrollbar-width: thin;
+  }
+  #viewport:active { cursor: grabbing; }
+  #viewport::-webkit-scrollbar { height: 12px; }
+  #viewport::-webkit-scrollbar-track { background: #1a1512; }
+  #viewport::-webkit-scrollbar-thumb {
+    background: #d4a656;
+    border: 2px solid #1a1512;
+  }
+  #viewport::-webkit-scrollbar-thumb:hover { background: #e6b968; }
+
+  /* ── Row of three walls ───────────────────────────────────────────── */
+  /* Internal design is 13578 × 1200. We scale to fit the viewport height
+     so the user sees about one-third of the total width at a time. */
+  #row {
+    position: relative;
+    height: 100%;
+    /* width + transform set in JS */
+    transform-origin: top left;
+    display: flex;
+    will-change: transform;
+  }
+  iframe.wall {
+    width: 4526px;
+    height: 1200px;
+    border: 0;
+    display: block;
+    flex-shrink: 0;
+    background: #0a0806;
+  }
+
+  /* ── Top controls bar ─────────────────────────────────────────────── */
+  #controls {
+    position: fixed;
+    top: 20px; left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 0;
+    background: rgba(15,13,10,0.92);
+    border: 1px solid #d4a656;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    z-index: 100;
+    backdrop-filter: blur(8px);
+  }
+  #controls button {
+    background: transparent;
+    border: 0;
+    border-right: 1px solid rgba(212,166,86,0.25);
+    color: #f0e6d2;
+    font-family: "Playfair Display", Georgia, serif;
+    font-size: 15px;
+    font-style: italic;
+    padding: 14px 22px;
+    cursor: pointer;
+    letter-spacing: 0.02em;
+    transition: background 160ms ease, color 160ms ease;
+  }
+  #controls button:last-child { border-right: 0; }
+  #controls button:hover {
+    background: rgba(212,166,86,0.15);
+    color: #f4e8c8;
+  }
+  #controls button.active {
+    background: rgba(212,166,86,0.25);
+    color: #f4e8c8;
+  }
+  #controls .arrow {
+    font-family: "Inter", sans-serif;
+    font-style: normal;
+    font-size: 18px;
+    padding: 14px 18px;
+    color: #d4a656;
+  }
+  #controls .label-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 26px;
+    border-right: 1px solid rgba(212,166,86,0.25);
+    pointer-events: none;
+  }
+  #controls .label-block .eyebrow {
+    font-family: "Inter", sans-serif;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.35em;
+    color: #d4a656;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+  #controls .label-block .title {
+    font-family: "Playfair Display", Georgia, serif;
+    font-size: 15px;
+    font-style: italic;
+    color: #f4e8c8;
+    letter-spacing: 0.02em;
+  }
+
+  /* ── Mini-map at the bottom ───────────────────────────────────────── */
+  #minimap {
+    position: fixed;
+    bottom: 26px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 540px;
+    height: 56px;
+    background: rgba(15,13,10,0.92);
+    border: 1px solid #d4a656;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+    display: flex;
+    z-index: 100;
+    backdrop-filter: blur(8px);
+    padding: 4px;
+    gap: 4px;
+    cursor: pointer;
+  }
+  #minimap .mm-section {
+    flex: 1;
+    position: relative;
+    border: 1px solid rgba(212,166,86,0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Inter", sans-serif;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.3em;
+    color: rgba(240,230,210,0.5);
+    text-transform: uppercase;
+    background: rgba(26,21,18,0.6);
+    transition: color 160ms ease, border-color 160ms ease;
+  }
+  #minimap .mm-section.in-view {
+    color: #d4a656;
+    border-color: #d4a656;
+  }
+  #minimap .mm-window {
+    position: absolute;
+    top: 4px; bottom: 4px;
+    background: rgba(212,166,86,0.22);
+    border: 1px solid #d4a656;
+    pointer-events: none;
+    transition: left 80ms linear, width 80ms linear;
+  }
+
+  /* ── Hint ────────────────────────────────────────────────────────── */
+  #hint {
+    position: fixed;
+    bottom: 100px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    color: rgba(212,166,86,0.65);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    z-index: 100;
+    pointer-events: none;
+    transition: opacity 600ms ease;
+  }
+  #hint.fade { opacity: 0; }
+</style>
+</head>
+<body>
+
+<template id="__bundler_thumbnail" data-bg-color="#0a0806">
+  <svg viewBox="0 0 1200 800" xmlns="http://www.w3.org/2000/svg">
+    <rect x="120" y="280" width="280" height="240" fill="#1a1815" stroke="#d4a656" stroke-width="3"/>
+    <rect x="460" y="280" width="280" height="240" fill="#1a1815" stroke="#d4a656" stroke-width="3"/>
+    <rect x="800" y="280" width="280" height="240" fill="#1a1815" stroke="#d4a656" stroke-width="3"/>
+    <text x="600" y="150" font-family="serif" font-style="italic" font-size="44" fill="#f4e8c8" text-anchor="middle">Three Walls</text>
+    <text x="260" y="415" font-family="serif" font-size="28" fill="#d4a656" text-anchor="middle" letter-spacing="2">LEFT</text>
+    <text x="600" y="415" font-family="serif" font-size="28" fill="#d4a656" text-anchor="middle" letter-spacing="2">CENTER</text>
+    <text x="940" y="415" font-family="serif" font-size="28" fill="#d4a656" text-anchor="middle" letter-spacing="2">RIGHT</text>
+    <path d="M 160 680 L 1040 680" stroke="#d4a656" stroke-width="3"/>
+    <polygon points="160,680 180,670 180,690" fill="#d4a656"/>
+    <polygon points="1040,680 1020,670 1020,690" fill="#d4a656"/>
+  </svg>
+</template>
+
+<div id="viewport">
+  <div id="row">
+    <iframe class="wall" id="wall-left"   src="Left Wall v2.html"   title="Left Wall v2"   scrolling="no"></iframe>
+    <iframe class="wall" id="wall-center" src="Center Wall v2.html" title="Center Wall v2" scrolling="no"></iframe>
+    <iframe class="wall" id="wall-right"  src="Right Wall v2.html"  title="Right Wall v2"  scrolling="no"></iframe>
+  </div>
+</div>
+
+<script>
+(function () {
+  const WALL_W = 4526;                  // each wall's internal width (at 1/3 scale)
+  const WALL_H = 1200;                  // each wall's internal height
+  const TOTAL_W = WALL_W * 3;           // 13578
+  const viewport = document.getElementById('viewport');
+  const row = document.getElementById('row');
+
+  // ── Fit walls to viewport height — compute scale so each wall has
+  //    the right aspect ratio for the current screen. Width of row after
+  //    scale = TOTAL_W * scale. Height = viewport height exactly.
+  let scale = 1;
+  let rowWidthScaled = TOTAL_W;
+
+  function applyScale() {
+    const vh = window.innerHeight;
+    scale = vh / WALL_H;
+    rowWidthScaled = TOTAL_W * scale;
+    row.style.transform = `scale(${scale})`;
+    row.style.width = TOTAL_W + 'px';
+    row.style.height = WALL_H + 'px';
+    // Force the scroll container to know the total scrollable width.
+    // A scaled child does not expand the parent's scrollable area unless
+    // we give the container a spacer OR set the row's effective width via
+    // a wrapper. Easiest: set a min-width on a spacer that matches the
+    // scaled row width.
+    spacer.style.width = rowWidthScaled + 'px';
+    spacer.style.height = vh + 'px';
+    updateUI();
+  }
+
+  // Spacer reserves the scrollable width (row is transform-scaled so it
+  // doesn't expand the flow by itself).
+  const spacer = document.createElement('div');
+  spacer.style.position = 'relative';
+  spacer.style.pointerEvents = 'none';
+  spacer.style.flexShrink = '0';
+  viewport.appendChild(spacer);
+  // Make row position absolute so it sits over the spacer at (0,0).
+  row.style.position = 'absolute';
+  row.style.top = '0';
+  row.style.left = '0';
+
+  window.addEventListener('resize', applyScale);
+  applyScale();
+
+  // ── UI state ────────────────────────────────────────────────────
+  function currentSectionIndex() {
+    const sx = viewport.scrollLeft;
+    const center = sx + viewport.clientWidth / 2;
+    const each = rowWidthScaled / 3;
+    return Math.max(0, Math.min(2, Math.floor(center / each)));
+  }
+
+  function updateUI() { /* no UI chrome to update */ }
+
+  viewport.addEventListener('scroll', updateUI);
+
+  // ── Jump buttons ────────────────────────────────────────────────
+  function scrollToSection(target) {
+    const names = ['left', 'center', 'right'];
+    const idx = names.indexOf(target);
+    if (idx < 0) return;
+    const each = rowWidthScaled / 3;
+    const target_x = idx * each + each / 2 - viewport.clientWidth / 2;
+    viewport.scrollTo({ left: Math.max(0, target_x), behavior: 'smooth' });
+  }
+
+  // ── Keyboard ────────────────────────────────────────────────────
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    const step = viewport.clientWidth * 0.85;
+    if (e.key === 'ArrowLeft')  { viewport.scrollBy({ left: -step, behavior: 'smooth' }); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { viewport.scrollBy({ left:  step, behavior: 'smooth' }); e.preventDefault(); }
+    if (e.key === 'Home')       { viewport.scrollTo({ left: 0, behavior: 'smooth' }); }
+    if (e.key === 'End')        { viewport.scrollTo({ left: rowWidthScaled, behavior: 'smooth' }); }
+    if (e.key === '1') scrollToSection('left');
+    if (e.key === '2') scrollToSection('center');
+    if (e.key === '3') scrollToSection('right');
+  });
+
+  // ── Click-drag to pan ───────────────────────────────────────────
+  // We have to avoid swallowing clicks on the iframes, so only engage
+  // drag when the user actually moves > threshold. Iframes don't receive
+  // mousemove on the parent when the cursor is over them, so we cover
+  // them with a transparent overlay while dragging.
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:99;cursor:grabbing;display:none;';
+  document.body.appendChild(overlay);
+
+  let dragState = null;
+  viewport.addEventListener('pointerdown', (e) => {
+    // Only left button, and only if not clicking on UI chrome.
+    if (e.button !== 0) return;
+    dragState = {
+      startX: e.clientX,
+      startScroll: viewport.scrollLeft,
+      moved: false,
+      pointerId: e.pointerId,
+    };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragState) return;
+    const dx = e.clientX - dragState.startX;
+    if (!dragState.moved && Math.abs(dx) > 6) {
+      dragState.moved = true;
+      overlay.style.display = 'block';  // block iframe pointer events during drag
+    }
+    if (dragState.moved) {
+      viewport.scrollLeft = dragState.startScroll - dx;
+      e.preventDefault();
+    }
+  });
+  function endDrag() {
+    if (!dragState) return;
+    overlay.style.display = 'none';
+    dragState = null;
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  // ── Wheel: convert vertical wheel to horizontal scroll so trackpad
+  //    users without horizontal scroll can still pan comfortably.
+  viewport.addEventListener('wheel', (e) => {
+    // If the user is already scrolling horizontally, let it through.
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    // Otherwise translate vertical to horizontal.
+    viewport.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+
+  // ── Start position: center on the center wall ───────────────────
+  // Restore last position if any.
+  const KEY = 'all-three-walls-v2-scrollX';
+  const saved = parseFloat(localStorage.getItem(KEY));
+  requestAnimationFrame(() => {
+    if (!isNaN(saved)) {
+      viewport.scrollLeft = saved;
+    } else {
+      // Default: start at the left wall.
+      viewport.scrollLeft = 0;
+    }
+    updateUI();
+  });
+  viewport.addEventListener('scroll', () => {
+    localStorage.setItem(KEY, viewport.scrollLeft);
+  });
+
+  // ── Audio: resume ambient music when a Vimeo video pauses ──────
+  // Unmuting a Vimeo naturally stops the ambient music (browser audio).
+  // All we need to do is: when that Vimeo is paused, start music again.
+  // Everything else — manual mute button on Center Wall, etc. — is
+  // left alone.
+
+  const wallIframes = [
+    document.getElementById('wall-left'),
+    document.getElementById('wall-center'),
+    document.getElementById('wall-right'),
+  ];
+  const centerFrame = document.getElementById('wall-center');
+  const vimeoFrames = new Set();
+
+  function playCenterMusic() {
+    try {
+      const audio = centerFrame.contentDocument &&
+                    centerFrame.contentDocument.querySelector('audio');
+      if (audio && audio.paused) audio.play().catch(() => {});
+    } catch (e) {}
+  }
+
+  function vimeoSend(iframeWin, method) {
+    try { iframeWin.postMessage(JSON.stringify({ method }), '*'); } catch (e) {}
+  }
+
+  function scanAndSubscribe() {
+    for (const wall of wallIframes) {
+      let doc;
+      try { doc = wall.contentDocument; } catch (e) { continue; }
+      if (!doc) continue;
+      doc.querySelectorAll('iframe').forEach(inner => {
+        if (!(inner.src || '').includes('player.vimeo.com')) return;
+        if (vimeoFrames.has(inner)) return;
+        if (!inner.contentWindow) return;
+        vimeoFrames.add(inner);
+        // Subscribe to pause events.
+        ['addEventListener'].forEach(() => {});
+        try {
+          inner.contentWindow.postMessage(
+            JSON.stringify({ method: 'addEventListener', value: 'pause' }), '*');
+          inner.contentWindow.postMessage(
+            JSON.stringify({ method: 'addEventListener', value: 'ended' }), '*');
+        } catch (e) {}
+      });
+    }
+  }
+  scanAndSubscribe();
+  const scanInterval = setInterval(scanAndSubscribe, 1000);
+  setTimeout(() => clearInterval(scanInterval), 20000);
+
+  window.addEventListener('message', (e) => {
+    let data = e.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (err) { return; }
+    }
+    if (!data || typeof data !== 'object') return;
+    // Only react to events from a known Vimeo iframe.
+    let isVimeo = false;
+    for (const f of vimeoFrames) {
+      if (f.contentWindow === e.source) { isVimeo = true; break; }
+    }
+    if (!isVimeo) return;
+    const ev = data.event;
+    if (ev === 'pause' || ev === 'ended') {
+      playCenterMusic();
+    }
+  });
+
+})();
+</script>
+
+</body>
+</html>
